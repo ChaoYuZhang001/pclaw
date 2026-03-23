@@ -1,0 +1,193 @@
+name: pclaw
+version: 1.0.0
+
+gateway:
+  port: 8080
+  host: 0.0.0.0
+  ssl:
+    enabled: false
+    cert: ./certs/server.crt
+    key: ./certs/server.key
+
+channels:
+  - type: feishu
+    config:
+      appId: ${FEISHU_APP_ID}
+      appSecret: ${FEISHU_APP_SECRET}
+      encryptKey: ${FEISHU_ENCRYPT_KEY}
+      verificationToken: ${FEISHU_VERIFICATION_TOKEN}
+
+  - type: wecom
+    config:
+      corpId: ${WECOM_CORP_ID}
+      agentId: ${WECOM_AGENT_ID}
+      secret: ${WECOM_SECRET}
+
+extensions:
+  - name: his-connector
+    type: database
+    config:
+      host: ${HIS_HOST}
+      port: 5432
+      database: hospital_db
+      username: ${HIS_USERNAME}
+      password: ${HIS_PASSWORD}
+      ssl: true
+
+  - name: ai-diagnosis
+    type: http
+    config:
+      baseUrl: ${AI_DIAGNOSIS_BASE_URL}
+      apiKey: ${AI_DIAGNOSIS_API_KEY}
+      timeout: 30000
+
+  - name: scan-listener
+    type: consumer
+    config:
+      rabbitmqUrl: ${RABBITMQ_URL}
+      queue: pclaw.scan.queue
+      exchange: pclaw.exchange
+
+skills:
+  - name: medical-qa
+    agent: pclaw-doctor
+    tools:
+      - search-guideline
+      - search-drug
+      - query-patient-info
+
+  - name: diagnosis
+    agent: pclaw-doctor
+    tools:
+      - analyze-symptoms
+      - ai-pathology-diagnosis
+
+  - name: emr-generation
+    agent: pclaw-doctor
+    tools:
+      - start-emr-generation
+      - fill-emr-section
+      - generate-emr
+
+  - name: drug-check
+    agent: pclaw-doctor
+    tools:
+      - check-drug-interaction
+      - check-contra-indication
+      - recommend-dosage
+
+agents:
+  - name: pclaw-doctor
+    persona: ./src/agents/pclaw-doctor.ts
+    model: medical-llm-primary
+    fallbackModel: medical-llm-secondary
+
+  - name: pclaw-nurse
+    persona: ./src/agents/pclaw-nurse.ts
+    model: medical-llm-primary
+
+  - name: pclaw-patient
+    persona: ./src/agents/pclaw-patient.ts
+    model: medical-llm-primary
+
+jobs:
+  - name: his-sync
+    schedule: "0 2 * * *"
+    handler: ./src/jobs/his-sync.ts
+    enabled: true
+
+  - name: scan-monitor
+    schedule: "*/5 * * * *"
+    handler: ./src/jobs/scan-monitor.ts
+    enabled: true
+
+  - name: daily-health-check
+    schedule: "0 */6 * * *"
+    handler: ./src/jobs/health-check.ts
+    enabled: true
+
+models:
+  medical-llm-primary:
+    type: qwen
+    model: qwen2.5-72b
+    endpoint: ${QWEN_ENDPOINT}
+    apiKey: ${QWEN_API_KEY}
+
+  medical-llm-secondary:
+    type: openai
+    model: gpt-4-turbo-preview
+    apiKey: ${OPENAI_API_KEY}
+
+database:
+  type: postgresql
+  host: ${DB_HOST}
+  port: 5432
+  database: pclaw_db
+  username: ${DB_USERNAME}
+  password: ${DB_PASSWORD}
+  ssl: true
+  pool:
+    min: 5
+    max: 20
+
+redis:
+  host: ${REDIS_HOST}
+  port: 6379
+  password: ${REDIS_PASSWORD}
+  db: 0
+
+vectorStore:
+  type: milvus
+  address: ${MILVUS_ADDRESS}
+  collectionName: medical_knowledge
+  dimension: 1536
+
+security:
+  encryption:
+    algorithm: AES-256
+    keyRotationDays: 90
+
+  audit:
+    enabled: true
+    retentionDays: 1825
+    logPath: ./logs/audit
+
+  rbac:
+    enabled: true
+    defaultRole: user
+
+  dataMasking:
+    enabled: true
+    rules:
+      - field: name
+        maskType: partial
+        maskChar: *
+        keepFirst: 1
+      - field: phone
+        maskType: partial
+        maskChar: *
+        keepFirst: 3
+        keepLast: 4
+      - field: idCard
+        maskType: partial
+        maskChar: *
+        keepFirst: 6
+        keepLast: 4
+
+logging:
+  level: info
+  format: json
+  output:
+    - console
+    - file:./logs/pclaw.log
+  maxFiles: 30
+  maxSize: 100m
+
+monitoring:
+  enabled: true
+  prometheus:
+    port: 9090
+    path: /metrics
+  healthCheck:
+    path: /health
+    interval: 30000
